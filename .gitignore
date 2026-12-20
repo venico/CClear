@@ -1,0 +1,20 @@
+# Release source allowlist. Local scans, backups, launchers, old tools and builds stay private.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/build.ps1
+!/package.ps1
+!/src/
+!/tests/
+!/docs/
+/src/*
+!/src/*.cs
+!/src/*.ps1
+!/src/Main.xaml
+!/src/app.manifest
+/tests/*
+!/tests/Tests.cs
+/docs/*
+!/docs/icon.png
+!/docs/v0.1.0.md
