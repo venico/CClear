@@ -69,13 +69,13 @@ namespace CClear
             const string vendor = @"ProgramData\NVIDIA Corporation\";
             const string installer = "NVIDIA app|NVIDIA Web Helper|NVIDIA GeForce Experience|setup|NVIDIA Installer|NVIDIA Installer2|NvInstaller";
             const string ota = vendor + @"NVIDIA app\UpdateFramework\ota-artifacts";
-            const string impact = "包含下载包和解压文件。请先确认安装已完成并退出 NVIDIA App，删除后若要安装需重新下载。";
+            const string impact = "确认安装完成并退出 NVIDIA App 后再清理，重装时需重新下载。";
             Add(drive, ota, "NVIDIA 其他安装数据", "GPU", "未识别版本的更新数据，暂时保留。", Risk.View);
             otaPath = Path.Combine(drive, ota);
             installerNames = installer.Split('|');
             Add(drive, vendor + "Downloader", "GeForce Experience 下载包", "GPU", impact, Risk.Review, 0, installer);
             Add(drive, @"NVIDIA\DisplayDriver", "NVIDIA 显卡驱动解压文件", "GPU", impact, Risk.Review, 0, installer);
-            const string shader = "用于加快游戏和图形渲染。请退出游戏后清理，首次加载需重新编译，可能短暂卡顿。";
+            const string shader = "用于加速渲染。请先退出游戏，清理后首次加载可能短暂卡顿。";
             Add(local, @"NVIDIA\DXCache", "NVIDIA DirectX 着色器", "GPU", shader, Risk.Review);
             Add(low, @"NVIDIA\DXCache", "NVIDIA DirectX 着色器 · LocalLow", "GPU", shader, Risk.Review);
             Add(local, @"NVIDIA\GLCache", "NVIDIA OpenGL 着色器", "GPU", shader, Risk.Review);
@@ -90,7 +90,7 @@ namespace CClear
 
         void SystemFiles()
         {
-            const string tempNote = "仅匹配创建和修改均已超过 7 天的 .tmp 文件。请先保存工作并退出相关应用。";
+            const string tempNote = "请先保存并退出应用。仅清理创建和修改均超过 7 天的 .tmp 文件。";
             Add(local, "Temp", "用户临时文件", "System", tempNote, Risk.Suggested, 7, "", Temp);
             Add(drive, @"Windows\Temp", "系统临时文件", "System", tempNote, Risk.Review, 7, "setup|msiexec", Temp);
             const string old = "仅匹配 30 天前的 .log 文件。若在排查安装或运行故障，请保留日志。";
@@ -117,7 +117,7 @@ namespace CClear
 
         void Apps()
         {
-            const string update = "更新程序下载的安装文件。确认软件已更新并退出后可清理，需要时会重新下载。";
+            const string update = "确认更新完成并退出软件后再清理，需要时会重新下载。";
             Add(local, @"Google\GoogleUpdater\crx_cache", "Google 更新缓存", "Browser", update, Risk.Review, 0, "chrome|updater|GoogleUpdate");
             Add(roaming, @"Tencent\xwechat\update", "微信更新包", "App", update, Risk.Review, 0, "Weixin|WeChat|WeChatUpdate|WeixinUpdate");
             Add(local, "mihomo-party-updater", "Clash Party 安装包", "App", update, Risk.Review, 0, "mihomo-party|Clash Party|installer",

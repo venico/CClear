@@ -10,6 +10,8 @@ try {
         "/r:$framework\WPF\PresentationCore.dll","/r:$framework\WPF\PresentationFramework.dll",
         "/r:$framework\WPF\WindowsBase.dll","/r:$framework\System.Xaml.dll",
         '/resource:src\Main.xaml,Main.xaml','/win32icon:build\clean.ico','/resource:build\clean.ico,clean.ico',
+        '/resource:src\Bubble.png,Bubble.png',
+        '/resource:docs\QingIcon.txt,QingIcon.txt',
         'src\Files.cs','src\Rules.cs','src\Scan.cs','src\Desktop.cs','src\Views.cs')
     & "$framework\csc.exe" /target:winexe /win32manifest:src\app.manifest /out:build\CClear.exe @common src\Program.cs
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }

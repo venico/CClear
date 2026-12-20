@@ -1,19 +1,11 @@
-# Generate the shell icon from the same vector that appears in the header.
+# Build the shell and header icons from the same transparent mascot portrait.
 param([Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
-$document = [xml](Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $PSScriptRoot 'Main.xaml'))
-$node = $document.SelectSingleNode("//*[@Name='AppIcon']")
-if (-not $node) { throw 'Missing AppIcon in Main.xaml' }
-$art = [Windows.Markup.XamlReader]::Parse($node.OuterXml)
-$side = $art.Width
-$art.Measure([Windows.Size]::new($side,$side))
-$art.Arrange([Windows.Rect]::new(0,0,$side,$side))
-$art.UpdateLayout()
-$scale = 1024 / $side
-$source = [Windows.Media.Imaging.RenderTargetBitmap]::new(1024,1024,96*$scale,96*$scale,[Windows.Media.PixelFormats]::Pbgra32)
-$source.Render($art)
+$imagePath = Join-Path $PSScriptRoot 'BubbleIcon.png'
+$source = [Windows.Media.Imaging.BitmapFrame]::Create([uri]$imagePath, 'PreservePixelFormat', 'OnLoad')
 $source.Freeze()
+$side = [Math]::Max($source.PixelWidth,$source.PixelHeight)
 
 $dimensions = @(16,20,24,32,40,48,64,96,128,256)
 $buffer = [IO.MemoryStream]::new()
@@ -28,7 +20,9 @@ try {
         $visual = [Windows.Media.DrawingVisual]::new()
         [Windows.Media.RenderOptions]::SetBitmapScalingMode($visual,[Windows.Media.BitmapScalingMode]::HighQuality)
         $drawing = $visual.RenderOpen()
-        $drawing.DrawImage($source,[Windows.Rect]::new(0,0,$n,$n))
+        $w = $n * $source.PixelWidth / $side
+        $h = $n * $source.PixelHeight / $side
+        $drawing.DrawImage($source,[Windows.Rect]::new(($n-$w)/2,($n-$h)/2,$w,$h))
         $drawing.Close()
         $bitmap = [Windows.Media.Imaging.RenderTargetBitmap]::new($n,$n,96,96,[Windows.Media.PixelFormats]::Pbgra32)
         $bitmap.Render($visual)

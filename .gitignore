@@ -13,8 +13,13 @@
 !/src/*.ps1
 !/src/Main.xaml
 !/src/app.manifest
+!/src/Bubble.png
+!/src/BubbleIcon.png
 /tests/*
 !/tests/Tests.cs
 /docs/*
 !/docs/icon.png
+!/docs/mascot.md
+!/docs/QingIcon.txt
 !/docs/v0.1.0.md
+!/docs/v0.2.0.md

@@ -9,6 +9,8 @@ using System.Windows;
 using System.Windows.Markup;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Shell;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using System.Security.Principal;
@@ -20,9 +22,9 @@ using System.Runtime.InteropServices;
 
 [assembly: AssemblyTitle("CClear")]
 [assembly: AssemblyProduct("CClear")]
-[assembly: AssemblyVersion("0.1.0.0")]
-[assembly: AssemblyFileVersion("0.1.0.0")]
-[assembly: AssemblyInformationalVersion("0.1.0")]
+[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyFileVersion("0.2.0.0")]
+[assembly: AssemblyInformationalVersion("0.2.0")]
 
 namespace CClear
 {
@@ -68,17 +70,35 @@ namespace CClear
             using (var xaml = Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml"))
                 Window = (Window)XamlReader.Load(xaml);
             using (var icon = Assembly.GetExecutingAssembly().GetManifestResourceStream("clean.ico"))
-                Window.Icon = BitmapFrame.Create(icon, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-            Window.MaxHeight = Math.Max(585, SystemParameters.WorkArea.Height);
+            {
+                var frames = new IconBitmapDecoder(icon,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames;
+                Window.Icon = frames.Last();
+                Get<Image>("AppIcon").Source = Window.Icon;
+            }
+            using (var image = Assembly.GetExecutingAssembly().GetManifestResourceStream("Bubble.png"))
+            {
+                var bitmap = new BitmapImage();
+                bitmap.BeginInit();
+                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                bitmap.DecodePixelWidth = 840;
+                bitmap.StreamSource = image;
+                bitmap.EndInit();
+                bitmap.Freeze();
+                Get<Image>("Buddy").Source = bitmap;
+            }
+            ConfigureTitleBar();
+            Window.Height = Math.Min(Window.Height,SystemParameters.WorkArea.Height);
             Window.Width = Math.Min(Window.Width, SystemParameters.WorkArea.Width);
-            Window.SizeChanged += (s,e)=>Adapt(e.NewSize.Height);
+            Window.SizeChanged += (s,e)=>Adapt(e.NewSize.Height,e.NewSize.Width);
             Text("Mode").Text = Admin() ? "管理员模式" : "标准模式";
             pulse.Tick += (s,e)=>RefreshProgress();
             typing.Tick += (s,e)=>{ typing.Stop(); Render(); };
             Search.TextChanged += (s,e)=>{
                 Text("Prompt").Visibility=Show(Search.Text.Length==0);
+                Btn("ResetSearch").Visibility=Show(Search.Text.Length!=0);
                 if (!changing) { typing.Stop(); typing.Start(); }
             };
+            Btn("ResetSearch").Click += (s,e)=>{ ClearSearch(); Render(); Search.Focus(); };
             foreach (var key in tabs)
             {
                 string value=key;
@@ -88,15 +108,18 @@ namespace CClear
             {
                 string value=key;
                 var b=Btn(key);
-                b.Margin=new Thickness(0,0,6,0);
+                b.Margin=new Thickness(0,0,3,0);
                 b.Padding=new Thickness(13,3,13,3);
                 b.FontSize=13;
                 b.Click += (s,e)=>{ filter=value; Render(); };
             }
             Btn("Back").Click += (s,e)=>{ if (trail.Count>1) trail.Pop(); ClearSearch(); Render(); };
+            Btn("OpenCurrent").Click += (s,e)=>{
+                if (tab=="Space" && trail.Count>0 && work==null) RevealPath(trail.Peek().Path,true);
+            };
             Btn("Scan").Click += (s,e)=>{
                 if (work==null) StartScan();
-                else { work.Cancel=true; Btn("Scan").IsEnabled=false; Text("ScanLabel").Text="停止中"; }
+                else { work.Cancel=true; Btn("Scan").IsEnabled=false; ScanButton("停止中","CharMultiplyL"); }
             };
             Btn("Recommend").Click += (s,e)=>SelectRecommended(true);
             Btn("Recommend").ToolTip="替换全部选择，只保留当前可用的推荐项（包括筛选外的项目）";
@@ -115,15 +138,88 @@ namespace CClear
             if (start) Window.ContentRendered += (s,e)=>{ if (work==null && result==null && !closing) StartScan(); };
         }
 
-        void Adapt(double height)
+        readonly WindowChrome chrome = new WindowChrome { CaptionHeight=60 };
+
+        static void AttachChrome(Window window, Grid surface, Border backdrop, WindowChrome frame, double radius)
         {
-            bool small = height < 715;
-            Get<Grid>("Header").Margin=small?new Thickness(30,8,30,8):new Thickness(30,20,30,16);
-            Get<Border>("Summary").Padding=small?new Thickness(24,6,24,6):new Thickness(24,18,24,18);
-            Get<Viewbox>("Ring").Width=Get<Viewbox>("Ring").Height=small?70:94;
-            Get<Grid>("Nav").Margin=small?new Thickness(30,2,30,0):new Thickness(30,12,30,0);
-            Get<DockPanel>("Toolbar").Margin=small?new Thickness(30,5,30,5):new Thickness(30,11,30,10);
-            Get<Border>("Footer").Padding=small?new Thickness(30,7,30,7):new Thickness(30,15,30,15);
+            // A Win32 rounded region is binary. Let WPF composite the curve with per-pixel alpha.
+            window.WindowStyle=WindowStyle.None;
+            window.AllowsTransparency=true;
+            window.Background=Brushes.Transparent;
+            frame.GlassFrameThickness=new Thickness(0);
+            frame.ResizeBorderThickness=new Thickness(6);
+            frame.UseAeroCaptionButtons=false;
+            frame.CornerRadius=new CornerRadius(0);
+            WindowChrome.SetWindowChrome(window,frame);
+            backdrop.CornerRadius=new CornerRadius(radius);
+            window.StateChanged+=(s,e)=>backdrop.CornerRadius=
+                new CornerRadius(window.WindowState==WindowState.Maximized?0:radius);
+
+            // The rounded window region cuts away the original 6 x 6 diagonal resize targets.
+            foreach (var direction in new[]{ResizeGripDirection.TopLeft,ResizeGripDirection.TopRight,
+                ResizeGripDirection.BottomLeft,ResizeGripDirection.BottomRight})
+            {
+                bool left=direction==ResizeGripDirection.TopLeft || direction==ResizeGripDirection.BottomLeft;
+                bool top=direction==ResizeGripDirection.TopLeft || direction==ResizeGripDirection.TopRight;
+                var grip=new Border {
+                    Width=radius/2+2,Height=radius/2+2,Background=Brushes.Transparent,
+                    HorizontalAlignment=left?HorizontalAlignment.Left:HorizontalAlignment.Right,
+                    VerticalAlignment=top?VerticalAlignment.Top:VerticalAlignment.Bottom
+                };
+                WindowChrome.SetResizeGripDirection(grip,direction);
+                surface.Children.Add(grip);
+                window.StateChanged+=(s,e)=>grip.Visibility=Show(window.WindowState==WindowState.Normal);
+            }
+        }
+
+        void ConfigureTitleBar()
+        {
+            AttachChrome(Window,Get<Grid>("Surface"),Get<Border>("Backdrop"),chrome,32);
+            WindowChrome.SetIsHitTestVisibleInChrome(Get<Border>("Nav"),true);
+            WindowChrome.SetIsHitTestVisibleInChrome(Get<StackPanel>("Actions"),true);
+            Btn("Minimize").Click+=(s,e)=>SystemCommands.MinimizeWindow(Window);
+            Btn("Maximize").Click+=(s,e)=>{
+                if (Window.WindowState==WindowState.Maximized) SystemCommands.RestoreWindow(Window);
+                else SystemCommands.MaximizeWindow(Window);
+            };
+            Btn("CloseWindow").Click+=(s,e)=>Window.Close();
+            Window.StateChanged+=(s,e)=>{
+                bool max=Window.WindowState==WindowState.Maximized;
+                Get<Grid>("Layout").Margin=max?SystemParameters.WindowResizeBorderThickness:new Thickness(0);
+                Btn("Maximize").ToolTip=max?"还原":"最大化";
+                AutomationProperties.SetName(Btn("Maximize"),(string)Btn("Maximize").ToolTip);
+                Get<ContentControl>("MaxIcon").Content=IconData(max?"Copy":"ShapeSquare");
+            };
+            ScanButton("重新扫描","Refresh");
+        }
+
+        void ScanButton(string label,string icon)
+        {
+            Text("ScanLabel").Text=label;
+            Btn("Scan").ToolTip=label;
+            AutomationProperties.SetName(Btn("Scan"),label);
+            Get<ContentControl>("ScanIcon").Content=IconData(icon);
+        }
+
+        void Adapt(double height, double width)
+        {
+            bool narrow=width<955, small=height<715;
+            chrome.CaptionHeight=small?49:56;
+            Get<Grid>("Header").Margin=new Thickness(narrow?18:28,small?9:15,12,0);
+            Text("ScanLabel").Visibility=Show(!narrow);
+            Get<ContentControl>("ScanIcon").Margin=new Thickness(0,0,narrow?0:7,0);
+            Btn("Scan").Padding=new Thickness(narrow?8:13,7,narrow?8:13,7);
+            Get<Grid>("Summary").Height=Math.Max(124,Math.Min(208,(height-585)*.34+124));
+            Get<Grid>("Summary").Margin=narrow?new Thickness(29,2,22,0):new Thickness(49,2,37,0);
+            Get<Border>("Sheet").Margin=new Thickness(narrow?16:28,0,narrow?16:28,0);
+            Get<Border>("SearchBox").Width=narrow?174:219;
+            Get<DockPanel>("Toolbar").Margin=small?new Thickness(14,8,14,6):new Thickness(21,18,21,13);
+            Get<DockPanel>("Info").Margin=small?new Thickness(23,3,20,4):new Thickness(36,8,30,10);
+            Get<Border>("Footer").Padding=small?new Thickness(16,8,16,8):new Thickness(24,16,24,16);
+            Text("Found").FontSize=small?39:narrow?45:54;
+            Text("Unit").FontSize=small?18:23;
+            foreach (var key in filters) Btn(key).Padding=new Thickness(narrow?9:13,4,narrow?9:13,4);
+            foreach (var key in tabs) Btn(key).Padding=new Thickness(narrow?11:17,8,narrow?11:17,8);
         }
 
         static long FreeSpace()
@@ -137,40 +233,62 @@ namespace CClear
             var disk = new DriveInfo("C");
             long capacity=disk.TotalSize, free=disk.AvailableFreeSpace;
             double ratio = 1.0 - (double)free / capacity;
-            Text("Free").Text=Size(free);
-            Text("Capacity").Text="总容量 "+Size(capacity);
-            Text("Percent").Text=ratio.ToString("0%");
-            var arc=Get<System.Windows.Shapes.Path>("Arc");
-            arc.Stroke=Color(ratio>=0.9 ? "#E68035" : "#2463EB");
-            double angle=Math.Min(0.9999,ratio)*2*Math.PI;
-            var path=new PathFigure { StartPoint=new Point(47,5.5), IsClosed=false };
-            path.Segments.Add(new ArcSegment(new Point(47+41.5*Math.Sin(angle),47-41.5*Math.Cos(angle)),new Size(41.5,41.5),
-                0,angle>Math.PI,SweepDirection.Clockwise,true));
-            arc.Data=new PathGeometry(new[]{path});
+            Text("Free").Text="可用 "+Size(free);
+            Text("Capacity").Text="共 "+Size(capacity);
+            Text("Percent").Text="已用 "+ratio.ToString("0%");
+            Text("Percent").Foreground=Color(ratio>=.9?"#B34629":"#485578");
+            var columns=((Grid)Get<Border>("UsedBar").Parent).ColumnDefinitions;
+            columns[0].Width=new GridLength(ratio,GridUnitType.Star);
+            columns[1].Width=new GridLength(1.0-ratio,GridUnitType.Star);
         }
 
         void ClearSearch()
         {
             changing=true; Search.Clear(); typing.Stop(); changing=false;
         }
+        void AnimateBuddy(bool scanning)
+        {
+            var art=Get<Image>("Buddy");
+            if (!scanning || !SystemParameters.ClientAreaAnimation)
+            {
+                var previous=art.RenderTransform as ScaleTransform;
+                if (previous!=null) previous.BeginAnimation(ScaleTransform.ScaleYProperty,null);
+                art.RenderTransform=Transform.Identity;
+                return;
+            }
+            var scale=new ScaleTransform();
+            art.RenderTransformOrigin=new Point(.5,1);
+            art.RenderTransform=scale;
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty,
+                new DoubleAnimation(1,.969,TimeSpan.FromMilliseconds(780)) {
+                    EasingFunction=new SineEase { EasingMode=EasingMode.EaseInOut },
+                    AutoReverse=true, RepeatBehavior=RepeatBehavior.Forever
+                });
+        }
         void SetWorking(bool clean)
         {
             cleaning=clean;
+            AnimateBuddy(!clean);
             work=new Work();
             SetReady(false);
             Btn("Scan").IsEnabled=true;
-            Text("ScanLabel").Text=clean ? "停止清理" : "取消扫描";
+            ScanButton(clean ? "停止清理" : "取消扫描","CharMultiplyL");
             Search.IsEnabled=false;
             ClearSearch();
             foreach (var key in tabs.Concat(filters)) Btn(key).IsEnabled=false;
             Btn("Back").IsEnabled=false;
             Btn("Clean").IsEnabled=false;
-            Text("Found").Text=Text("Gpu").Text="—";
-            Text("FoundNote").Text=clean?"正在处理已选文件":"正在统计";
-            Text("GpuNote").Text="已排除驱动仓库";
+            Text("Unit").Text="个";
+            Text("Gpu").Text="";
+            Text("HeroLabel").Text=clean?"已处理文件":"已扫描文件";
+            Text("Hint").Text="";
+            Btn("OpenCurrent").Visibility=Visibility.Collapsed;
+            if (!clean) Btn("Chosen").Content="已选 0";
+            Text("GpuNote").Text=clean?"核对选中的文件":"泡泡正在整理清单";
+            Get<StackPanel>("GpuSummary").ToolTip=null;
             Rows.Children.Clear(); boxes.Clear();
             Get<StackPanel>("Empty").Visibility=Visibility.Visible;
-            Text("EmptyIcon").Text=clean?"\uE74D":"\uE721";
+            Get<ContentControl>("EmptyIcon").Content=IconData(clean?"DeleteTrash":"ScanSearch");
             Text("EmptyTitle").Text=clean?"正在清理":"正在扫描 C 盘";
             var bar=Get<ProgressBar>("Progress");
             bar.Visibility=Visibility.Visible; bar.IsIndeterminate=!clean; bar.Value=0;
@@ -188,18 +306,20 @@ namespace CClear
         {
             if (work==null) return;
             Text("EmptyNote").Text=work.Location;
-            Text("Status").Text=(cleaning ? String.Format("已处理 {0:N0} / {1:N0} 个文件", work.Done,total)
-                : String.Format("已扫描 {0:N0} 个文件",work.Done)) + "    ·    " + watch.Elapsed.TotalSeconds.ToString("0.0")+" 秒";
+            Text("Found").Text=work.Done.ToString("N0");
+            Text("Status").Text=(cleaning ? String.Format("共 {0:N0} 个文件",total)
+                : "扫描期间不会删除文件") + "    ·    " + watch.Elapsed.TotalSeconds.ToString("0.0")+" 秒";
             if (cleaning && total>0) Get<ProgressBar>("Progress").Value=100d*work.Done/total;
         }
 
         void Finish()
         {
             watch.Stop(); pulse.Stop(); work=null;
+            AnimateBuddy(false);
             if (closing) { Window.Close(); return; }
             foreach (var key in tabs.Concat(filters)) Btn(key).IsEnabled=true;
             Btn("Scan").IsEnabled=Btn("Back").IsEnabled=Search.IsEnabled=true;
-            Text("ScanLabel").Text="重新扫描";
+            ScanButton("重新扫描","Refresh");
             SetReady(result!=null);
             UpdateDisk(); Render();
         }
@@ -226,7 +346,10 @@ namespace CClear
             {
                 Text("EmptyTitle").Text=Text("Status").Text=problem;
                 Text("EmptyNote").Text="点击右上角重新扫描";
-                Text("FoundNote").Text="等待扫描";
+                Text("HeroLabel").Text="等待扫描";
+                Text("Found").Text="—";
+                Text("Unit").Text="";
+                Text("GpuNote").Text="点击重新扫描以更新清单";
             }
         }
 
@@ -238,14 +361,15 @@ namespace CClear
             {
                 if (Cleaner.Busy(group.Rule)) { group.Selected=false; busy.Add(group); }
             }
-            Text("Found").Text=Size(result.Selectable);
-            Text("FoundNote").Text=String.Format("{0} 项推荐  ·  {1} 项需确认",result.Groups.Count(g=>g.Rule.Risk==Risk.Suggested),
-                result.Groups.Count(g=>g.Rule.Risk==Risk.Review));
+            Text("HeroLabel").Text="清理候选总量";
+            string[] size=Size(result.Selectable).Split(' ');
+            Text("Found").Text=size[0];
+            Text("Unit").Text=size[1];
             var gpu=result.Groups.Where(g=>g.CanSelect && g.Rule.Kind=="GPU").ToArray();
             Text("Gpu").Text=Size(gpu.Sum(g=>g.Bytes));
-            Text("GpuNote").Text=gpu.Count(g=>g.Rule.Package!=null)+" 份安装缓存  ·  不含驱动仓库";
-            Text("GpuNote").ToolTip=Text("GpuNote").Text;
-            Text("Status").Text=String.Format("扫描 {0:N0} 个文件    ·    {1:0.0} 秒    ·    跳过 {2:N0} 处    ·    容量按文件大小估算",
+            Text("GpuNote").Text="其中 NVIDIA 缓存";
+            Get<StackPanel>("GpuSummary").ToolTip=gpu.Count(g=>g.Rule.Package!=null)+" 份安装缓存，不含驱动仓库";
+            Text("Status").Text=String.Format("已扫描 {0:N0} 个文件    ·    {1:0.0} 秒    ·    跳过 {2:N0} 处",
                 result.Root.Count,elapsed,result.Denied+result.Links+result.Unavailable);
         }
 
@@ -318,20 +442,49 @@ namespace CClear
             Dialog("扫描详情",String.Format(
                 "已扫描 {0:N0} 个文件，耗时 {1:0.0} 秒。\n大于等于 100 MB 的文件共 {2:N0} 个，最多展示 300 个。\n\n链接与离线项    {3:N0} 处\n无权限或读取失败    {4:N0} 处\n无法核验或存在硬链接的候选文件    {5:N0} 个\n\n目录和大文件按逻辑大小统计，共享文件可能重复计入。清理列表仅统计通过检查的文件，实际释放空间以磁盘变化为准。\n\n{6}",
                 result.Root.Count,elapsed,result.BigCount,result.Links,result.Denied,result.Unavailable,
-                result.Issues.Count>0?"部分未读取路径\n"+String.Join("\n",result.Issues):""),false);
+                result.Issues.Count>0?"部分未读取路径\n"+String.Join("\n",result.Issues):""),false,showCredits:true);
         }
 
-        bool Dialog(string header, string message, bool confirm)
+        bool Dialog(string header, string message, bool confirm, Window owner=null,bool showCredits=false)
         {
-            var d=new Window { Title=header, Owner=Window, Icon=Window.Icon, WindowStartupLocation=WindowStartupLocation.CenterOwner,
+            var d=new Window { Title=header, Owner=owner??Window, Icon=Window.Icon, WindowStartupLocation=WindowStartupLocation.CenterOwner,
                 Width=540,Height=confirm?435:400,MinHeight=300,MinWidth=390,FontFamily=Window.FontFamily,FontSize=14,
-                Resources=Window.Resources,Background=Brushes.White,ShowInTaskbar=false };
-            var body=new DockPanel { Margin=new Thickness(24) };
-            d.Content=body;
-            var heading=new TextBlock { Text=header,FontSize=21,FontWeight=FontWeights.SemiBold,Foreground=Color("#172A47"),Margin=new Thickness(0,0,0,18) };
+                Resources=Window.Resources,ShowInTaskbar=false };
+            var body=new DockPanel { Margin=new Thickness(24,14,24,22) };
+            d.StateChanged+=(s,e)=>body.Margin=d.WindowState==WindowState.Maximized?
+                new Thickness(34,24,34,32):new Thickness(24,14,24,22);
+            var backdrop=new Border { Background=Color("#F1F6FF") };
+            var surface=new Grid { Children={backdrop,body} };
+            d.Content=surface;
+            AttachChrome(d,surface,backdrop,new WindowChrome { CaptionHeight=confirm?46:66 },22);
+            var heading=new DockPanel { Margin=new Thickness(0,0,0,12) };
+            var close=new Button { Content=Icon("CharMultiplyL",17),Style=(Style)Window.Resources["CaptionButton"],
+                VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(10,0,-11,0),ToolTip="关闭" };
+            WindowChrome.SetIsHitTestVisibleInChrome(close,true);
+            AutomationProperties.SetName(close,"关闭");
+            close.Click+=(s,e)=>d.Close();
+            Right(heading,close);
+            if (!confirm)
+            {
+                var art=new Image { Source=Get<Image>("Buddy").Source,Height=55,Width=88,Margin=new Thickness(10,0,0,0) };
+                RenderOptions.SetBitmapScalingMode(art,BitmapScalingMode.HighQuality);
+                Right(heading,art);
+            }
+            var title=Label(header,20,"#1C284D",true);
+            title.ToolTip=header;
+            heading.Children.Add(title);
             DockPanel.SetDock(heading,Dock.Top); body.Children.Add(heading);
             var actions=new StackPanel { Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,16,0,0) };
             DockPanel.SetDock(actions,Dock.Bottom); body.Children.Add(actions);
+            if (showCredits)
+            {
+                var credits=new Button { Content="图标许可",Style=(Style)Window.Resources["Quiet"],Margin=new Thickness(0,0,10,0) };
+                credits.Click+=(s,e)=>{
+                    using (var reader=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("QingIcon.txt")))
+                        Dialog("QingIcon",reader.ReadToEnd(),false,d);
+                };
+                actions.Children.Add(credits);
+            }
             var cancel=new Button { Content=confirm?"取消":"关闭",IsCancel=true,MinWidth=85 };
             actions.Children.Add(cancel);
             cancel.Click += (s,e)=>{ if (d.IsVisible) d.DialogResult=false; };
@@ -340,9 +493,49 @@ namespace CClear
                 var yes=new Button { Content="确认永久删除", Background=Color("#C13E36"), Foreground=Brushes.White, BorderThickness=new Thickness(0),Margin=new Thickness(12,0,0,0) };
                 actions.Children.Add(yes); yes.Click += (s,e)=>d.DialogResult=true;
             }
-            body.Children.Add(new TextBox { Text=message,TextWrapping=TextWrapping.Wrap,IsReadOnly=true,IsReadOnlyCaretVisible=false,
-                VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Foreground=Color("#405573"),BorderThickness=new Thickness(0) });
+            var content=new TextBox { Text=message,TextWrapping=TextWrapping.Wrap,IsReadOnly=true,IsReadOnlyCaretVisible=false,
+                VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Foreground=Color("#344563"),BorderThickness=new Thickness(0),Background=Brushes.Transparent };
+            TextBlock.SetLineHeight(content,23);
+            body.Children.Add(new Border { Background=Brushes.White,CornerRadius=new CornerRadius(15),Padding=new Thickness(15),Child=content });
             return d.ShowDialog()==true;
+        }
+
+        [DllImport("shell32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, PreserveSig=false)]
+        static extern void SHParseDisplayName(string path, IntPtr context, out IntPtr pidl, uint attributes, IntPtr result);
+        [DllImport("shell32.dll", ExactSpelling=true, PreserveSig=false)]
+        static extern void SHOpenFolderAndSelectItems(IntPtr pidl, uint count, IntPtr children, uint flags);
+
+        static void OpenInExplorer(string path, bool folder)
+        {
+            if (folder)
+            {
+                Process.Start(new ProcessStartInfo(path){ UseShellExecute=true, Verb="explore" });
+                return;
+            }
+            // A single absolute PIDL selects the file in its parent without invoking its file association.
+            IntPtr pidl=IntPtr.Zero;
+            try
+            {
+                SHParseDisplayName(path,IntPtr.Zero,out pidl,0,IntPtr.Zero);
+                SHOpenFolderAndSelectItems(pidl,0,IntPtr.Zero,0);
+            }
+            finally { Marshal.FreeCoTaskMem(pidl); }
+        }
+
+        void RevealPath(string path,bool folder)
+        {
+            try
+            {
+                var attributes=File.GetAttributes(path);
+                if ((attributes & (FileAttributes.ReparsePoint|FileAttributes.Offline))!=0 ||
+                    ((attributes & FileAttributes.Directory)!=0)!=folder)
+                    throw new IOException("路径类型已改变或已离线。");
+                OpenInExplorer(path,folder);
+            }
+            catch (Exception ex)
+            {
+                Dialog("无法在资源管理器中打开",path+"\n\n"+ex.Message+"\n请检查访问权限或重新扫描。",false);
+            }
         }
 
         void Launch(string value)
